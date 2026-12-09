@@ -7,6 +7,7 @@ import { VoiceRecorder } from '@/components/VoiceRecorder'
 import { ReviewBlockCard } from '@/components/ReviewBlockCard'
 import { Badge, Banner, Button, Card, Label, SectionTitle } from '@/components/ui'
 import { apiPost, apiPostForm, toMessage } from '@/lib/api/fetcher'
+import { audioExtension } from '@/lib/audio'
 import { displayValue, LOG_STATUS_LABEL, logStatusTone } from '@/lib/format'
 import { writableMappings } from '@/lib/validation/writable'
 import type {
@@ -66,8 +67,8 @@ export function VoiceClient() {
   function handleRecorded(blob: Blob) {
     run('transcribe', async () => {
       const formData = new FormData()
-      // 拡張子は文字起こし API 側のフォーマット判定に使われます
-      formData.append('audio', blob, 'recording.webm')
+      // 拡張子は文字起こし API 側のフォーマット判定に使われるため、実際の録音形式に合わせます
+      formData.append('audio', blob, `recording.${audioExtension(blob.type)}`)
       const data = await apiPostForm<{ transcript: string }>('/api/voice/transcribe', formData)
       setTranscript(data.transcript)
       setStep('transcript')

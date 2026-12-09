@@ -1,5 +1,5 @@
 import { google } from 'googleapis'
-import type { OAuth2Client } from 'google-auth-library'
+import type { Credentials, OAuth2Client } from 'google-auth-library'
 import { createAdminSupabase } from '@/lib/supabase/server'
 import { GOOGLE_OAUTH_SCOPES } from '@/lib/constants'
 import type { GoogleConnection } from '@/lib/types'
@@ -8,6 +8,9 @@ import type { GoogleConnection } from '@/lib/types'
  * Google OAuth 2.0 のクライアント生成とトークン管理。
  * refresh token はサーバー側でのみ扱い、クライアントへは返しません。
  */
+
+const GOOGLE_RECONNECT_MESSAGE =
+  'Google の再連携が必要です。設定画面から Google アカウントを連携し直してください。'
 
 function requireEnv(name: string): string {
   const value = process.env[name]
@@ -94,11 +97,18 @@ export async function createAuthorizedClient(
 
   if (needsRefresh) {
     if (!connection.refresh_token) {
-      throw new Error(
-        'Google の再連携が必要です。設定画面から Google アカウントを連携し直してください。',
-      )
+      throw new Error(GOOGLE_RECONNECT_MESSAGE)
     }
-    const { credentials } = await client.refreshAccessToken()
+    let credentials: Credentials
+    try {
+      ;({ credentials } = await client.refreshAccessToken())
+    } catch (error) {
+      // refresh token の失効・取り消し時は invalid_grant が返るため、再連携を促す
+      if (String((error as Error)?.message ?? error).includes('invalid_grant')) {
+        throw new Error(GOOGLE_RECONNECT_MESSAGE)
+      }
+      throw error
+    }
     client.setCredentials(credentials)
 
     const admin = createAdminSupabase()

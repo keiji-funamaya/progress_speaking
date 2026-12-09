@@ -8,7 +8,8 @@ import type { ColumnMapping, ProjectRow } from '@/lib/types'
 /**
  * 録音画面で「スプシの中身を見ながら話す」ための案件カード（1 案件分・閲覧専用）。
  * 列の semantic type から、話すときに必要な項目だけを決まった位置に並べます。
- * 割り当てのない列は「すべての項目」を開いたときだけ表示します。
+ * それ以外の列（種類が「その他」の列も含む）は、その下にシートの列順で常に表示します。
+ * 長い文章は 2 行まで表示し、「全文表示」で全文を開きます。
  */
 
 /** カードの決まった位置に表示する semantic type */
@@ -158,15 +159,20 @@ export function ProjectSummaryCard({
         </div>
       ) : null}
 
-      {/* すべての項目（開閉） */}
-      {expanded && otherMappings.length > 0 ? (
+      {/* 上に出していない項目（種類が「その他」の列も含めて、すべてシートの列順で表示） */}
+      {otherMappings.length > 0 ? (
         <dl className="space-y-2 border-t border-[#ebecf0] pt-3">
           {otherMappings.map((mapping) => (
             <div key={mapping.column_index}>
               <dt className="text-xs font-semibold text-[#5e6c84]">
                 {mapping.column_name ?? mapping.column_letter}
               </dt>
-              <dd className="text-sm whitespace-pre-wrap break-words text-[#42526e]">
+              <dd
+                className={[
+                  'text-sm whitespace-pre-wrap break-words text-[#42526e]',
+                  expanded ? '' : 'line-clamp-2',
+                ].join(' ')}
+              >
                 {displayValue(project.values[mapping.column_index])}
               </dd>
             </div>
@@ -185,7 +191,7 @@ export function ProjectSummaryCard({
           className="shrink-0 rounded-[3px] px-2 py-1 text-xs font-medium text-[#0052cc] hover:bg-[#e9f2ff]"
           aria-expanded={expanded}
         >
-          {expanded ? '▲ 閉じる' : '▼ すべての項目'}
+          {expanded ? '▲ 折りたたむ' : '▼ 全文表示'}
         </button>
       </div>
     </Card>

@@ -1,6 +1,6 @@
 import { type NextRequest } from 'next/server'
 import { requireAuthContext } from '@/lib/auth/context'
-import { transcribeAudio } from '@/lib/openai/transcribe'
+import { isSilenceHallucination, transcribeAudio } from '@/lib/openai/transcribe'
 import { handleApiError, jsonError, jsonOk } from '@/lib/api/response'
 
 /**
@@ -24,6 +24,9 @@ export async function POST(request: NextRequest) {
     }
 
     const transcript = await transcribeAudio(file)
+    if (isSilenceHallucination(transcript)) {
+      return jsonError('音声を認識できませんでした。もう一度録音してください', 422)
+    }
     return jsonOk({ transcript })
   } catch (error) {
     return handleApiError(error)

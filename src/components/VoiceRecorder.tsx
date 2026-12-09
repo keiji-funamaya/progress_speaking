@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { Banner, Button } from '@/components/ui'
+import { pickRecordingMimeType } from '@/lib/audio'
 
 /**
  * 録音 UI。
@@ -43,7 +44,9 @@ export function VoiceRecorder({
     setError(null)
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-      const recorder = new MediaRecorder(stream)
+      // 端末ごとに対応形式が違うため、対応している形式を指定します（無ければブラウザ任せ）
+      const mimeType = pickRecordingMimeType()
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined)
       chunksRef.current = []
 
       recorder.ondataavailable = (event) => {
