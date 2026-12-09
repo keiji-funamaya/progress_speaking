@@ -23,11 +23,18 @@ export async function POST(request: NextRequest) {
       return jsonError('音声が録音されていません', 400)
     }
 
+    // 調査用: サーバーが受け取ったファイルの情報（Vercel のログで確認できます）
+    const received = { name: file.name, type: file.type, size: file.size }
+    console.info('[voice/transcribe] received', received)
+    const debug = formData.get('debug') === '1'
+
     const transcript = await transcribeAudio(file)
+    console.info('[voice/transcribe] transcript length', transcript.length)
+
     if (isSilenceHallucination(transcript)) {
-      return jsonError('音声を認識できませんでした。もう一度録音してください', 422)
+      return jsonError('音声を認識できませんでした。もう一度録音してください', 422, debug ? { received } : undefined)
     }
-    return jsonOk({ transcript })
+    return jsonOk({ transcript, received: debug ? received : undefined })
   } catch (error) {
     return handleApiError(error)
   }

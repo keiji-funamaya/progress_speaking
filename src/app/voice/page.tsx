@@ -7,7 +7,14 @@ import { VoiceClient } from '@/components/VoiceClient'
 import { Banner } from '@/components/ui'
 
 /** 音声入力画面 */
-export default async function VoicePage() {
+export default async function VoicePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ debug?: string }>
+}) {
+  // ?debug=1 のとき、録音の調査用情報を表示します
+  const { debug } = await searchParams
+
   const supabase = await createServerSupabase()
   const {
     data: { user },
@@ -27,7 +34,7 @@ export default async function VoicePage() {
   return (
     <AppShell title="音声入力" organizationName={auth.organizationName} backHref="/">
       {summary.isConfigured ? (
-        <VoiceClient />
+        <VoiceClient debug={debug === '1'} />
       ) : (
         <Banner tone="warning">
           シートの設定が完了していません。設定画面から Google 連携・シート選択・列マッピングを行ってください。
