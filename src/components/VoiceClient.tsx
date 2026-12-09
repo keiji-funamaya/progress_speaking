@@ -7,8 +7,7 @@ import { VoiceRecorder } from '@/components/VoiceRecorder'
 import { ReviewBlockCard } from '@/components/ReviewBlockCard'
 import { Badge, Banner, Button, Card, Label, SectionTitle } from '@/components/ui'
 import { apiPost, apiPostForm, toMessage } from '@/lib/api/fetcher'
-import { audioExtension } from '@/lib/audio'
-import { useIsMobile } from '@/lib/device'
+import { audioExtension, type RecordingDebugInfo } from '@/lib/audio'
 import { displayValue, LOG_STATUS_LABEL, logStatusTone } from '@/lib/format'
 import { writableMappings } from '@/lib/validation/writable'
 import type {
@@ -22,11 +21,10 @@ import type {
 /**
  * 音声入力から反映までの一連の流れを管理する画面。
  *
- *   PC    : 録音 → 文字起こし → 修正 → AI 解析 → 確認 → 手動修正 → 反映 → 完了
- *   スマホ: テキスト入力（キーボードの音声入力）→ AI 解析 → 確認 → 手動修正 → 反映 → 完了
+ *   録音 → 文字起こし → 修正 → AI 解析 → 確認 → 手動修正 → 反映 → 完了
  *
- * スマホでは文字起こし API を使わず、最初の画面で直接テキストを入力します。
  * AI 解析の途中データは DB へ保存せず、この画面の state でのみ保持します。
+ * debug が true（URL に ?debug=1）のときは、録音の調査用情報と再生プレーヤーを表示します。
  */
 
 type Step = 'record' | 'transcript' | 'review' | 'done'
@@ -52,9 +50,20 @@ interface ApplyResponse {
   sheetUrl: string
 }
 
-export function VoiceClient() {
-  const isMobile = useIsMobile()
+/** 調査用: 直近の録音の情報 */
+interface DebugRecording {
+  info: RecordingDebugInfo
+  blobType: string
+  blobSize: number
+  fileName: string
+  audioUrl: string
+  /** サーバーが受け取ったファイルの情報（文字起こし成功時のみ） */
+  received?: { name: string; type: string; size: number }
+}
+
+export function VoiceClient({ debug = false }: { debug?: boolean }) {
   const [step, setStep] = useState<Step>('record')
+  const [debugRecording, setDebugRecording] = useState<DebugRecording | null>(null)
   const [transcript, setTranscript] = useState('')
   const [analysis, setAnalysis] = useState<AnalyzeResponse | null>(null)
   const [blocks, setBlocks] = useState<AnalyzedBlock[]>([])
@@ -72,14 +81,39 @@ export function VoiceClient() {
       .finally(() => setLoading(null))
   }
 
-  function handleRecorded(blob: Blob) {
+  function handleRecorded(blob: Blob, info: RecordingDebugInfo) {
+    // 拡張子は文字起こし API 側のフォーマット判定に使われるため、実際の録音形式に合わせます
+    const fileName = `recording.${audioExtension(blob.type)}`
+
+    // 調査用: 文字起こしの成否にかかわらず、録音内容を確認できるようにします
+    if (debug) {
+      if (debugRecording) {
+        URL.revokeObjectURL(debugRecording.audioUrl)
+      }
+      setDebugRecording({
+        info,
+        blobType: blob.type,
+        blobSize: blob.size,
+        fileName,
+        audioUrl: URL.createObjectURL(blob),
+      })
+    }
+
     run('transcribe', async () => {
       const formData = new FormData()
-      // 拡張子は文字起こし API 側のフォーマット判定に使われるため、実際の録音形式に合わせます
-      formData.append('audio', blob, `recording.${audioExtension(blob.type)}`)
-      const data = await apiPostForm<{ transcript: string }>('/api/voice/transcribe', formData)
+      formData.append('audio', blob, fileName)
+      if (debug) {
+        formData.append('debug', '1')
+      }
+      const data = await apiPostForm<{
+        transcript: string
+        received?: DebugRecording['received']
+      }>('/api/voice/transcribe', formData)
       setTranscript(data.transcript)
       setStep('transcript')
+      if (data.received) {
+        setDebugRecording((prev) => (prev ? { ...prev, received: data.received } : prev))
+      }
     })
   }
 
@@ -144,42 +178,26 @@ export function VoiceClient() {
     <div className="space-y-4">
       {error ? <Banner tone="error">{error}</Banner> : null}
 
-      {/* 1. 入力（PC: 録音 / スマホ: テキスト入力）。端末判定が終わるまでは表示しません */}
-      {step === 'record' && isMobile !== null ? (
+      {/* 調査用: 直近の録音の情報と再生プレーヤー（?debug=1 のときのみ） */}
+      {debug && debugRecording ? <RecordingDebugPanel recording={debugRecording} /> : null}
+
+      {/* 1. 録音 */}
+      {step === 'record' ? (
         <>
-          {isMobile ? (
-            <Card>
-              <SectionTitle>進捗を入力してください</SectionTitle>
-              <p className="mb-2 text-sm text-[#5e6c84]">
-                キーボードのマイクボタンで音声入力できます。複数の案件をまとめて入力できます。
-              </p>
-              <textarea
-                value={transcript}
-                onChange={(e) => setTranscript(e.target.value)}
-                rows={8}
-                className={TEXTAREA_CLASS}
-              />
-              <div className="mt-3">
-                <Button
-                  onClick={handleAnalyze}
-                  disabled={loading !== null || transcript.trim() === ''}
-                >
-                  {loading === 'analyze' ? 'AI が解析中...' : 'AI で解析する'}
-                </Button>
-              </div>
-            </Card>
-          ) : (
-            <Card>
-              <SectionTitle>進捗を話してください</SectionTitle>
-              <p className="mb-4 text-sm text-[#5e6c84]">
-                複数の案件をまとめて話せます。停止すると自動で文字起こしされます。
-              </p>
-              <VoiceRecorder onRecorded={handleRecorded} disabled={loading !== null} />
-              {loading === 'transcribe' ? (
-                <p className="mt-3 text-center text-sm text-[#5e6c84]">文字起こし中...</p>
-              ) : null}
-            </Card>
-          )}
+          <Card>
+            <SectionTitle>進捗を話してください</SectionTitle>
+            <p className="mb-4 text-sm text-[#5e6c84]">
+              複数の案件をまとめて話せます。停止すると自動で文字起こしされます。
+            </p>
+            <VoiceRecorder
+              onRecorded={handleRecorded}
+              disabled={loading !== null}
+              debug={debug}
+            />
+            {loading === 'transcribe' ? (
+              <p className="mt-3 text-center text-sm text-[#5e6c84]">文字起こし中...</p>
+            ) : null}
+          </Card>
 
           {/* スプシの中身を見ながら話せるよう、同じ画面に案件一覧を表示します */}
           <ProjectBoard />
@@ -301,5 +319,48 @@ export function VoiceClient() {
         </div>
       ) : null}
     </div>
+  )
+}
+
+/** 調査用: 録音の情報と再生プレーヤー */
+function RecordingDebugPanel({ recording }: { recording: DebugRecording }) {
+  const { info } = recording
+  const rows: [string, string][] = [
+    ['指定した形式', info.requestedMimeType ?? '(指定なし)'],
+    ['実際の録音形式', info.recorderMimeType || '(空)'],
+    ['対応形式一覧', info.supportedTypes.join(', ') || '(なし)'],
+    ['Blob 形式', recording.blobType || '(空)'],
+    ['Blob サイズ', `${recording.blobSize.toLocaleString()} bytes`],
+    ['送信ファイル名', recording.fileName],
+    ['録音秒数', `${info.durationSec} 秒`],
+    ['データ受信回数', String(info.chunkCount)],
+    ['最大音量 (0〜1)', info.peakLevel === null ? '(未計測)' : info.peakLevel.toFixed(3)],
+    ['マイク名', info.trackLabel || '(空)'],
+    ['マイク状態', `muted=${info.trackMuted} / ${info.trackReadyState}`],
+    [
+      'サーバー受信',
+      recording.received
+        ? `${recording.received.name} / ${recording.received.type || '(空)'} / ${recording.received.size.toLocaleString()} bytes`
+        : '(文字起こし成功時に表示)',
+    ],
+    ['UserAgent', typeof navigator === 'undefined' ? '' : navigator.userAgent],
+  ]
+
+  return (
+    <Card>
+      <SectionTitle>録音の調査情報</SectionTitle>
+      <p className="mb-2 text-sm text-[#5e6c84]">
+        再生して声が入っているか確認し、この画面のスクリーンショットを共有してください。
+      </p>
+      <audio controls src={recording.audioUrl} className="mb-3 w-full" />
+      <dl className="space-y-1 text-xs">
+        {rows.map(([label, value]) => (
+          <div key={label} className="flex gap-2">
+            <dt className="w-28 shrink-0 font-semibold text-[#5e6c84]">{label}</dt>
+            <dd className="min-w-0 break-all text-[#172b4d]">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </Card>
   )
 }

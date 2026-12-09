@@ -2,12 +2,18 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { Banner, Button } from '@/components/ui'
-import { pickRecordingMimeType } from '@/lib/audio'
+import {
+  listSupportedRecordingTypes,
+  pickRecordingMimeType,
+  type RecordingDebugInfo,
+} from '@/lib/audio'
 
 /**
  * 録音 UI。
  * スマホ最優先のため、大きな録音ボタンと録音時間を表示します。
  * 音声ファイルは保存せず、文字起こし後に破棄します。
+ *
+ * debug が true のときは、調査用に録音中の音量も計測します。
  */
 
 function formatSeconds(seconds: number): string {
@@ -16,12 +22,37 @@ function formatSeconds(seconds: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
 }
 
+/** 録音中の最大音量を計測します（調査用）。戻り値で計測を止めて最大値を返します */
+function startPeakMeter(stream: MediaStream): () => number {
+  const context = new AudioContext()
+  // iOS では suspended で始まることがあるため明示的に再開します
+  void context.resume()
+  const analyser = context.createAnalyser()
+  analyser.fftSize = 2048
+  context.createMediaStreamSource(stream).connect(analyser)
+  const buffer = new Float32Array(analyser.fftSize)
+  let peak = 0
+  const timer = setInterval(() => {
+    analyser.getFloatTimeDomainData(buffer)
+    buffer.forEach((sample) => {
+      peak = Math.max(peak, Math.abs(sample))
+    })
+  }, 100)
+  return () => {
+    clearInterval(timer)
+    void context.close()
+    return peak
+  }
+}
+
 export function VoiceRecorder({
   onRecorded,
   disabled,
+  debug = false,
 }: {
-  onRecorded: (blob: Blob) => void
+  onRecorded: (blob: Blob, info: RecordingDebugInfo) => void
   disabled?: boolean
+  debug?: boolean
 }) {
   const [recording, setRecording] = useState(false)
   const [seconds, setSeconds] = useState(0)
@@ -47,6 +78,9 @@ export function VoiceRecorder({
       // 端末ごとに対応形式が違うため、対応している形式を指定します（無ければブラウザ任せ）
       const mimeType = pickRecordingMimeType()
       const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined)
+      const track = stream.getAudioTracks()[0]
+      const startedAt = Date.now()
+      const stopPeakMeter = debug ? startPeakMeter(stream) : null
       chunksRef.current = []
 
       recorder.ondataavailable = (event) => {
@@ -56,8 +90,19 @@ export function VoiceRecorder({
       }
       recorder.onstop = () => {
         const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' })
-        stream.getTracks().forEach((track) => track.stop())
-        onRecorded(blob)
+        const info: RecordingDebugInfo = {
+          requestedMimeType: mimeType ?? null,
+          recorderMimeType: recorder.mimeType,
+          supportedTypes: listSupportedRecordingTypes(),
+          trackLabel: track?.label ?? '',
+          trackMuted: track?.muted ?? false,
+          trackReadyState: track?.readyState ?? '',
+          durationSec: Math.round((Date.now() - startedAt) / 100) / 10,
+          chunkCount: chunksRef.current.length,
+          peakLevel: stopPeakMeter ? stopPeakMeter() : null,
+        }
+        stream.getTracks().forEach((item) => item.stop())
+        onRecorded(blob, info)
       }
 
       recorder.start()

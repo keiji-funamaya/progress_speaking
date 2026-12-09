@@ -40,6 +40,35 @@ export function pickRecordingMimeType(): string | undefined {
   return RECORDING_MIME_CANDIDATES.find((type) => MediaRecorder.isTypeSupported(type))
 }
 
+/** この端末で録音できる形式の一覧（調査用） */
+export function listSupportedRecordingTypes(): string[] {
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
+    return []
+  }
+  return RECORDING_MIME_CANDIDATES.filter((type) => MediaRecorder.isTypeSupported(type))
+}
+
+/** 録音の調査用情報（`?debug=1` のときに画面表示します） */
+export interface RecordingDebugInfo {
+  /** pickRecordingMimeType() で指定した形式（未指定なら null） */
+  requestedMimeType: string | null
+  /** MediaRecorder が実際に使った形式 */
+  recorderMimeType: string
+  /** 端末が対応している形式 */
+  supportedTypes: string[]
+  /** 使用したマイク名（Bluetooth イヤホンかどうかの確認用） */
+  trackLabel: string
+  /** 停止時のマイクの状態 */
+  trackMuted: boolean
+  trackReadyState: string
+  /** 録音秒数（実測） */
+  durationSec: number
+  /** dataavailable の回数 */
+  chunkCount: number
+  /** 録音中の最大音量（0〜1。0 に近ければ無音） */
+  peakLevel: number | null
+}
+
 /** 録音データの MIME type から拡張子を決めます */
 export function audioExtension(mimeType: string): string {
   const normalized = mimeType.toLowerCase()
