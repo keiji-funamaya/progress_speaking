@@ -2,6 +2,7 @@ import { createAdminSupabase } from '@/lib/supabase/server'
 import { applyCellFormat, fetchCellValue, updateCell } from '@/lib/sheets/client'
 import { loadDataRows, loadSheetContext, type SheetContext } from '@/lib/sheets/context'
 import { findRowByIdentifier } from '@/lib/sheets/projects'
+import { isSameCellValue } from '@/lib/format'
 import type { AuthContext } from '@/lib/auth/context'
 import type { BatchStatus, RollbackCellResult, SheetUpdateLog } from '@/lib/types'
 
@@ -117,7 +118,8 @@ async function revertOne(
       log.column_index,
     )
 
-    if (written === restoreValue) {
+    // シートの書式で記法だけが変わった場合も成功とします
+    if (isSameCellValue(written, restoreValue)) {
       // 反映時に変更した書式の項目だけを、反映前の書式へ戻します
       // （失敗しても値の書き戻しは有効なまま、メッセージで通知）
       let formatMessage: string | null = null
@@ -300,7 +302,8 @@ export async function rollback(
     if (!info || info.rowNumber === null || info.currentValue === null) {
       return true
     }
-    return info.currentValue !== (log.new_value ?? '')
+    // 反映時の値とシートの書式で記法だけが違う場合は、変更されていないとみなします
+    return !isSameCellValue(info.currentValue, log.new_value)
   })
 
   if (requireAllClean && conflicts.length > 0) {

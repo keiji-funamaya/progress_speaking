@@ -7,7 +7,7 @@ import {
   fetchCellValue,
   updateCell,
 } from '@/lib/sheets/client'
-import { formatFromMapping, hasCellFormat } from '@/lib/format'
+import { formatFromMapping, hasCellFormat, isSameCellValue } from '@/lib/format'
 import {
   assertHeaderUnchanged,
   loadDataRows,
@@ -152,7 +152,8 @@ async function prepareCells(
         cell.columnIndex,
       )
 
-      if (currentValue !== cell.observedOldValue) {
+      // 書式による記法の違いだけなら変更なしとみなします
+      if (!isSameCellValue(currentValue, cell.observedOldValue)) {
         prepared.push({
           rowNumber,
           columnIndex: cell.columnIndex,
@@ -322,9 +323,13 @@ export async function applyUpdates(
           cell.columnIndex,
         )
 
-        if (written === cell.newValue) {
+        // シートの書式で記法だけが変わった場合（2026/01/27 → 2026-01-27 など）も成功とします
+        if (isSameCellValue(written, cell.newValue)) {
           status = 'applied'
           verificationStatus = 'verified'
+          if (written !== cell.newValue) {
+            message = `シートの書式により「${written}」と表示されています`
+          }
 
           // 値の反映後に書式を適用します（失敗しても値の反映は有効なまま、メッセージで通知）
           if (cell.newFormat) {

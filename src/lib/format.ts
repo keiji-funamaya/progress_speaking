@@ -95,6 +95,72 @@ function parseSheetDate(value: string, currentYear: number): string | null {
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
 }
 
+/**
+ * セル値の比較用に正規化します（全角→半角、前後の空白除去、連続空白を 1 つに）。
+ */
+function normalizeCellText(value: string): string {
+  return value.normalize('NFKC').trim().replace(/\s+/g, ' ')
+}
+
+/** 日付だけの値か（末尾の「日」・曜日 (火) は許容）。時刻や他の文字を含む値は対象外 */
+const DATE_ONLY_PATTERN =
+  /^(?:\d{4}[/\-年.])?\d{1,2}[/\-月.]\d{1,2}日?\s*(?:\([日月火水木金土]\))?$/
+
+/** 年なしの日付を比較するための仮の年（parseSheetDate は年 0 を無効とするため） */
+const YEARLESS_PLACEHOLDER = 9999
+
+/** 日付として比較できる値なら、年の有無と YYYY-MM-DD を返します */
+function toComparableDate(value: string): { hasYear: boolean; date: string } | null {
+  if (!DATE_ONLY_PATTERN.test(value)) {
+    return null
+  }
+  const date = parseSheetDate(value, YEARLESS_PLACEHOLDER)
+  return date ? { hasYear: /^\d{4}/.test(value), date } : null
+}
+
+/** 数値として比較できる値なら、数値と % の有無を返します（桁区切り・¥・円は無視） */
+function toComparableNumber(value: string): { number: number; percent: boolean } | null {
+  const percent = value.endsWith('%')
+  const text = value.replace(/[,\s¥]/g, '').replace(/円$/, '').replace(/%$/, '')
+  if (!/^[-+]?\d+(\.\d+)?$/.test(text)) {
+    return null
+  }
+  return { number: Number(text), percent }
+}
+
+/**
+ * 2 つのセル値の「意味」が同じかを判定します。
+ * シートの書式設定で記法だけが変わった値（2026/01/27 → 2026-01-27、1000 → 1,000 など）は同じとみなします。
+ */
+export function isSameCellValue(a: string | null | undefined, b: string | null | undefined): boolean {
+  if ((a ?? '') === (b ?? '')) {
+    return true
+  }
+  const left = normalizeCellText(a ?? '')
+  const right = normalizeCellText(b ?? '')
+  if (left === right) {
+    return true
+  }
+
+  // 日付: 年月日が同じなら同じ（片方に年が無ければ月日で比較）
+  const leftDate = toComparableDate(left)
+  const rightDate = toComparableDate(right)
+  if (leftDate && rightDate) {
+    return leftDate.hasYear && rightDate.hasYear
+      ? leftDate.date === rightDate.date
+      : leftDate.date.slice(5) === rightDate.date.slice(5)
+  }
+
+  // 数値: 数値として同じなら同じ（% は両方に付いている場合のみ）
+  const leftNumber = toComparableNumber(left)
+  const rightNumber = toComparableNumber(right)
+  if (leftNumber && rightNumber) {
+    return leftNumber.percent === rightNumber.percent && leftNumber.number === rightNumber.number
+  }
+
+  return false
+}
+
 /** 期日の状態（期限切れ / 近い / 先）を判定します。日付として読めなければ null */
 export function dueInfo(value: string | null | undefined, now: Date = new Date()): DueInfo | null {
   if (!value) {

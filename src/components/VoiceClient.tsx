@@ -10,6 +10,7 @@ import { apiPost, apiPostForm, toMessage } from '@/lib/api/fetcher'
 import { audioExtension, type RecordingDebugInfo } from '@/lib/audio'
 import { displayValue, LOG_STATUS_LABEL, logStatusTone } from '@/lib/format'
 import { writableMappings } from '@/lib/validation/writable'
+import type { RollbackResult } from '@/lib/updates/rollback'
 import type {
   AnalyzedBlock,
   ApplyCellResult,
@@ -68,6 +69,10 @@ export function VoiceClient({ debug = false }: { debug?: boolean }) {
   const [analysis, setAnalysis] = useState<AnalyzeResponse | null>(null)
   const [blocks, setBlocks] = useState<AnalyzedBlock[]>([])
   const [applyResult, setApplyResult] = useState<ApplyResponse | null>(null)
+  /** 反映後に元に戻して確認・編集画面へ戻ってきた場合 true */
+  const [rolledBack, setRolledBack] = useState(false)
+  /** 元に戻す処理が競合・失敗で実行できなかった場合 true */
+  const [rollbackFailed, setRollbackFailed] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState<string | null>(null)
 
@@ -159,18 +164,34 @@ export function VoiceClient({ debug = false }: { debug?: boolean }) {
         projects,
       })
       setApplyResult(data)
+      setRolledBack(false)
+      setRollbackFailed(false)
       setStep('done')
     })
   }
 
-  function handleRollbackAll() {
+  /**
+   * 今回の更新を元に戻し、反映直前の確認・編集画面へ戻ります。
+   * 編集内容（blocks）は残すため、そのまま修正して再反映できます。
+   * 1 件でも戻せなかった場合は二重更新を避けるため、完了画面にとどまります。
+   */
+  function handleRollbackAndEdit() {
     if (!applyResult) {
       return
     }
-    // 競合の有無にかかわらず、結果は履歴詳細画面で確認できるようにします
     run('rollback', async () => {
-      await apiPost(`/api/updates/${applyResult.batchId}/rollback`)
-      window.location.href = `/history/${applyResult.batchId}`
+      const result = await apiPost<RollbackResult>(
+        `/api/updates/${applyResult.batchId}/rollback`,
+      )
+      if (result.aborted || result.conflictCount > 0 || result.failedCount > 0) {
+        setRollbackFailed(true)
+        throw new Error(`元に戻せませんでした。${result.message}`)
+      }
+      setApplyResult(null)
+      setRollbackFailed(false)
+      setRolledBack(true)
+      setStep('review')
+      window.scrollTo({ top: 0 })
     })
   }
 
@@ -238,6 +259,11 @@ export function VoiceClient({ debug = false }: { debug?: boolean }) {
       {/* 3. 確認画面 */}
       {step === 'review' && analysis ? (
         <div className="space-y-4">
+          {rolledBack ? (
+            <Banner tone="success">
+              スプレッドシートを更新前の状態に戻しました。修正して再度反映してください。
+            </Banner>
+          ) : null}
           <Banner tone="info">
             AI の解析結果です。内容を確認・修正し、下部のボタンでスプレッドシートへ反映してください。
           </Banner>
@@ -307,9 +333,16 @@ export function VoiceClient({ debug = false }: { debug?: boolean }) {
                 スプレッドシートを開く ↗
               </Button>
             </a>
-            <Button variant="danger" onClick={handleRollbackAll} disabled={loading !== null}>
-              {loading === 'rollback' ? '処理中...' : '今回の変更を元に戻す'}
+            <Button variant="danger" onClick={handleRollbackAndEdit} disabled={loading !== null}>
+              {loading === 'rollback' ? '処理中...' : '元に戻して修正する'}
             </Button>
+            {rollbackFailed ? (
+              <Link href={`/history/${applyResult.batchId}`}>
+                <Button variant="secondary" fullWidth>
+                  履歴で確認
+                </Button>
+              </Link>
+            ) : null}
             <Link href="/">
               <Button variant="secondary" fullWidth>
                 ダッシュボードへ戻る
