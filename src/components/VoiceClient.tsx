@@ -8,6 +8,7 @@ import { ReviewBlockCard } from '@/components/ReviewBlockCard'
 import { Badge, Banner, Button, Card, Label, SectionTitle } from '@/components/ui'
 import { apiPost, apiPostForm, toMessage } from '@/lib/api/fetcher'
 import { audioExtension } from '@/lib/audio'
+import { useIsMobile } from '@/lib/device'
 import { displayValue, LOG_STATUS_LABEL, logStatusTone } from '@/lib/format'
 import { writableMappings } from '@/lib/validation/writable'
 import type {
@@ -21,12 +22,18 @@ import type {
 /**
  * 音声入力から反映までの一連の流れを管理する画面。
  *
- *   録音 → 文字起こし → 修正 → AI 解析 → 確認 → 手動修正 → 反映 → 完了
+ *   PC    : 録音 → 文字起こし → 修正 → AI 解析 → 確認 → 手動修正 → 反映 → 完了
+ *   スマホ: テキスト入力（キーボードの音声入力）→ AI 解析 → 確認 → 手動修正 → 反映 → 完了
  *
+ * スマホでは文字起こし API を使わず、最初の画面で直接テキストを入力します。
  * AI 解析の途中データは DB へ保存せず、この画面の state でのみ保持します。
  */
 
 type Step = 'record' | 'transcript' | 'review' | 'done'
+
+/** 文字起こし・テキスト入力欄の共通スタイル */
+const TEXTAREA_CLASS =
+  'w-full rounded-[3px] border border-[#dfe1e6] bg-[#fafbfc] px-3 py-2 text-[#172b4d] focus:border-[#0052cc] focus:bg-white focus:outline-none'
 
 interface AnalyzeResponse {
   sheetConfigId: string
@@ -46,6 +53,7 @@ interface ApplyResponse {
 }
 
 export function VoiceClient() {
+  const isMobile = useIsMobile()
   const [step, setStep] = useState<Step>('record')
   const [transcript, setTranscript] = useState('')
   const [analysis, setAnalysis] = useState<AnalyzeResponse | null>(null)
@@ -136,19 +144,42 @@ export function VoiceClient() {
     <div className="space-y-4">
       {error ? <Banner tone="error">{error}</Banner> : null}
 
-      {/* 1. 録音 */}
-      {step === 'record' ? (
+      {/* 1. 入力（PC: 録音 / スマホ: テキスト入力）。端末判定が終わるまでは表示しません */}
+      {step === 'record' && isMobile !== null ? (
         <>
-          <Card>
-            <SectionTitle>進捗を話してください</SectionTitle>
-            <p className="mb-4 text-sm text-[#5e6c84]">
-              複数の案件をまとめて話せます。停止すると自動で文字起こしされます。
-            </p>
-            <VoiceRecorder onRecorded={handleRecorded} disabled={loading !== null} />
-            {loading === 'transcribe' ? (
-              <p className="mt-3 text-center text-sm text-[#5e6c84]">文字起こし中...</p>
-            ) : null}
-          </Card>
+          {isMobile ? (
+            <Card>
+              <SectionTitle>進捗を入力してください</SectionTitle>
+              <p className="mb-2 text-sm text-[#5e6c84]">
+                キーボードのマイクボタンで音声入力できます。複数の案件をまとめて入力できます。
+              </p>
+              <textarea
+                value={transcript}
+                onChange={(e) => setTranscript(e.target.value)}
+                rows={8}
+                className={TEXTAREA_CLASS}
+              />
+              <div className="mt-3">
+                <Button
+                  onClick={handleAnalyze}
+                  disabled={loading !== null || transcript.trim() === ''}
+                >
+                  {loading === 'analyze' ? 'AI が解析中...' : 'AI で解析する'}
+                </Button>
+              </div>
+            </Card>
+          ) : (
+            <Card>
+              <SectionTitle>進捗を話してください</SectionTitle>
+              <p className="mb-4 text-sm text-[#5e6c84]">
+                複数の案件をまとめて話せます。停止すると自動で文字起こしされます。
+              </p>
+              <VoiceRecorder onRecorded={handleRecorded} disabled={loading !== null} />
+              {loading === 'transcribe' ? (
+                <p className="mt-3 text-center text-sm text-[#5e6c84]">文字起こし中...</p>
+              ) : null}
+            </Card>
+          )}
 
           {/* スプシの中身を見ながら話せるよう、同じ画面に案件一覧を表示します */}
           <ProjectBoard />
@@ -166,7 +197,7 @@ export function VoiceClient() {
             value={transcript}
             onChange={(e) => setTranscript(e.target.value)}
             rows={8}
-            className="w-full rounded-[3px] border border-[#dfe1e6] bg-[#fafbfc] px-3 py-2 text-[#172b4d] focus:border-[#0052cc] focus:bg-white focus:outline-none"
+            className={TEXTAREA_CLASS}
           />
           <div className="mt-3 flex gap-2">
             <Button onClick={handleAnalyze} disabled={loading !== null || transcript.trim() === ''}>
